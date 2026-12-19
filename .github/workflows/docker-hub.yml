@@ -1,7 +1,7 @@
 # Ficha 6 - Parte D.3
 # Compila o projeto com Maven, constrói a imagem Docker, testa se o servidor arranca
 # e publica a imagem no Docker Hub (conta beladona).
-# Precisa dos secrets SECRET_NAME e SECRET_TOKEN no repositório.
+# Precisa dos secrets DOCKERHUB_USERNAME e DOCKERHUB_TOKEN no repositório.
 
 name: Publicar imagem no Docker Hub
 
@@ -49,12 +49,12 @@ jobs:
       - name: Entrar no Docker Hub
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.SECRET_NAME }}
-          password: ${{ secrets.SECRET_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Publicar a imagem
         run: |
-          docker tag battleship-game:latest ${{ secrets.SECRET_NAME }}/battleship-game:latest
-          docker tag battleship-game:latest ${{ secrets.SECRET_NAME }}/battleship-game:${{ github.sha }}
-          docker push ${{ secrets.SECRET_NAME }}/battleship-game:latest
-          docker push ${{ secrets.SECRET_NAME }}/battleship-game:${{ github.sha }}
+          docker tag battleship-game:latest ${{ secrets.DOCKERHUB_USERNAME }}/battleship-game:latest
+          docker tag battleship-game:latest ${{ secrets.DOCKERHUB_USERNAME }}/battleship-game:${{ github.sha }}
+          docker push ${{ secrets.DOCKERHUB_USERNAME }}/battleship-game:latest
+          docker push ${{ secrets.DOCKERHUB_USERNAME }}/battleship-game:${{ github.sha }}
