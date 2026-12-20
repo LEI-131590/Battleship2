@@ -3,8 +3,8 @@
 
 name: Battleship CI/CD Pipeline - 129885
 
-# Executar em cada push para main e para o ramo pessoal de desenvolvimento.
-# O ramo pessoal permite testar a pipeline completa antes do Pull Request.
+# Executar em cada push para main.
+# O ramo pessoal permite testar antes do Pull Request.
 on:
   push:
     branches:
@@ -109,10 +109,11 @@ jobs:
           key: ${{ runner.os }}-sonar-129885
           restore-keys: ${{ runner.os }}-sonar-129885
 
-      # Executar análise SonarQube em todos os ramos.
-      # A validação do Quality Gate é obrigatória apenas no main,
-      # devido às restrições do plano SonarCloud para outros ramos.
+      # A análise SonarQube é executada no main.
+      # No ramo de teste, esta etapa é ignorada porque o plano
+      # gratuito do SonarCloud pode não suportar análise de branches.
       - name: 5. Analisar código e validar Quality Gate
+        if: github.ref == 'refs/heads/main'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
@@ -125,8 +126,12 @@ jobs:
             -Dsonar.organization=${{ env.SONAR_ORGANIZATION }} \
             -Dsonar.projectKey=${{ env.SONAR_PROJECT_KEY }} \
             -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
-            -Dsonar.qualitygate.wait=${{ github.ref == 'refs/heads/main' }} \
+            -Dsonar.qualitygate.wait=true \
             -Dsonar.qualitygate.timeout=300
+
+      - name: Ignorar análise SonarQube no ramo de teste
+        if: github.ref != 'refs/heads/main'
+        run: echo "Análise SonarQube reservada para o ramo main."
 
   # =========================================================
   # ETAPAS 6 E 7 - Docker Buildx e publicação no Docker Hub
@@ -177,7 +182,7 @@ jobs:
       # Publicar apenas no ramo main
       - name: Autenticar no Docker Hub
         if: github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -197,21 +202,27 @@ jobs:
           docker push "$REPOSITORY:${{ github.sha }}"
 
   # =========================================================
-  # ETAPA 8 - Gerar e atualizar a documentação do GitHub Pages
+  # ETAPA 8 - Gerar e publicar documentação no GitHub Pages
   # =========================================================
   deploy-documentation:
-    name: Generate and Update GitHub Pages Documentation
+    name: Generate and Deploy GitHub Pages
     needs: docker-publish
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
+    # Permissões necessárias para publicar no GitHub Pages.
     permissions:
-      contents: write
+      contents: read
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
       - name: Obter código do repositório
         uses: actions/checkout@v7
-        with:
-          persist-credentials: true
 
       - name: Configurar ambiente Java
         uses: actions/setup-java@v6
@@ -220,22 +231,28 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
           cache: maven
 
+      # Gerar o site Maven e o Javadoc
       - name: Gerar documentação do projeto
         run: |
+          # Preservar a página inicial existente
           if [ -f docs/index.html ]; then
             cp docs/index.html /tmp/index-readme.html
           fi
 
+          # Gerar o site do projeto
           mvn -B site
 
+          # Gerar documentação Java
           mvn -B javadoc:javadoc \
             -Ddoclint=none \
             -Dmaven.javadoc.failOnError=false
 
+          # Restaurar a página inicial
           if [ -f /tmp/index-readme.html ]; then
             cp /tmp/index-readme.html docs/index.html
           fi
 
+          # Copiar Javadoc para a pasta publicada
           rm -rf docs/apidocs
           mkdir -p docs/apidocs
 
@@ -246,16 +263,17 @@ jobs:
             exit 1
           fi
 
-      - name: Commit and push documentation
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      # Preparar GitHub Pages
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v6
 
-          git add docs/
+      # Carregar documentação como artefacto
+      - name: Preparar artefacto GitHub Pages
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/
 
-          if git diff --cached --quiet; then
-            echo "A documentação já está atualizada."
-          else
-            git commit -m "Update project documentation [skip ci]"
-            git push origin HEAD:${{ github.ref_name }}
-          fi
+      # 8. Publicar documentação
+      - name: 8. Publicar no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
