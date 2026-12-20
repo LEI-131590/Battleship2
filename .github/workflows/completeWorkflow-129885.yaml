@@ -258,8 +258,11 @@ jobs:
 
           if [ -d target/site/apidocs ]; then
             cp -r target/site/apidocs/. docs/apidocs/
+          elif [ -d target/reports/apidocs ]; then
+            cp -r target/reports/apidocs/. docs/apidocs/
           else
             echo "Erro: documentação Javadoc não encontrada."
+            find target -type d -iname '*apidocs*'
             exit 1
           fi
 
