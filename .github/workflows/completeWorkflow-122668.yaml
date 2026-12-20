@@ -9,7 +9,7 @@
 #   5. análise no SonarQube Cloud (com cobertura de testes JaCoCo) e validação do Quality Gate
 #   6. construção da imagem Docker
 #   7. publicação da imagem no Docker Hub
-#   8. atualização da documentação no GitHub Pages (pasta docs)
+#   8. atualização da documentação no GitHub Pages (publicação direta, sem commits no main)
 #
 # Secrets necessários: SONAR_TOKEN, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
 
@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
 
 # Por defeito o token do GitHub só pode ler o repositório.
-# Só o último job (documentação) recebe permissão de escrita.
+# Só o último job (documentação) recebe permissão para publicar no Pages.
 permissions:
   contents: read
 
@@ -161,12 +161,22 @@ jobs:
           docker push $REPO:${{ github.sha }}
 
   # ---------------------------------------------------------------- 8
+  # O main está protegido (só aceita alterações por Pull Request), por isso a
+  # documentação não é enviada com um commit: é publicada diretamente no
+  # GitHub Pages com as actions oficiais (upload-pages-artifact + deploy-pages).
+  # Requer Settings -> Pages -> Source: "GitHub Actions".
   pages:
     name: Documentação no GitHub Pages
     needs: docker
+    if: github.ref_name == 'main'
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # para fazer commit da pasta docs atualizada
+      contents: read
+      pages: write      # para publicar no GitHub Pages
+      id-token: write   # para o GitHub confirmar que a publicação vem desta pipeline
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - name: Fazer checkout do código
         uses: actions/checkout@v7
@@ -199,15 +209,14 @@ jobs:
             echo "Javadoc não encontrado"; exit 1
           fi
 
+      - name: Preparar o GitHub Pages
+        uses: actions/configure-pages@v6
+
+      - name: Empacotar a pasta docs
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs
+
       - name: 8. Atualizar a documentação no GitHub Pages
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs
-          if git diff --cached --quiet; then
-            echo "A documentação já estava atualizada."
-          else
-            git commit -m "docs: atualização automática do site e do Javadoc (pipeline 122668)"
-            git pull --rebase origin ${{ github.ref_name }}
-            git push origin HEAD:${{ github.ref_name }}
-          fi
+        id: deploy
+        uses: actions/deploy-pages@v5
