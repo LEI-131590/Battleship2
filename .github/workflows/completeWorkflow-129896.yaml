@@ -1,0 +1,188 @@
+# Ficha 6 - Parte F: Pipeline completa de CI/CD
+# Aluna: Lara Fernandes (129896)
+
+name: Complete CI/CD Pipeline 129896
+
+on:
+  push:
+    branches: [ "main", "LEI-129896-pipeline" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: complete-workflow-129896-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  JAVA_VERSION: '21'
+  IMAGE_NAME: battleship-game
+  SONAR_PROJECT_KEY: LEI-131590_Battleship2
+  SONAR_ORGANIZATION: lei-131590
+
+jobs:
+  # Etapas 1 a 4: Checkout, dependências, compilação e testes
+  build-test:
+    name: Build e Testes
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Configurar JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v6
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: maven
+
+      - name: 2. Verificar dependências
+        run: |
+          mvn -B dependency:resolve dependency:resolve-plugins
+          mvn -B dependency:tree
+
+      - name: 3. Compilar projeto (mvn clean compile)
+        run: mvn -B clean compile
+
+      - name: 4. Executar testes unitários (mvn test)
+        run: mvn -B test
+
+      - name: Publicar relatórios de testes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-129896
+          path: target/surefire-reports/
+          if-no-files-found: ignore
+
+  # Etapa 5: Qualidade de código no SonarQube Cloud
+  sonar-quality-gate:
+    name: SonarQube Cloud (Quality Gate)
+    needs: build-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do código (histórico completo)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Configurar JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v6
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Cache SonarQube Cloud
+        uses: actions/cache@v6
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar-129896
+          restore-keys: ${{ runner.os }}-sonar-129896
+
+      - name: 5. Análise e Quality Gate no SonarQube Cloud
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: >
+          mvn -B
+          org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent
+          verify
+          org.jacoco:jacoco-maven-plugin:0.8.12:report
+          org.sonarsource.scanner.maven:sonar-maven-plugin:3.11.0.3922:sonar
+          -Dsonar.host.url=https://sonarcloud.io
+          -Dsonar.organization=${{ env.SONAR_ORGANIZATION }}
+          -Dsonar.projectKey=${{ env.SONAR_PROJECT_KEY }}
+          -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+          -Dsonar.qualitygate.wait=${{ github.ref_name == 'main' }}
+          -Dsonar.qualitygate.timeout=300
+
+  # Etapas 6 e 7: Construir e publicar imagem Docker
+  docker-publish:
+    name: Docker Build e Push
+    needs: sonar-quality-gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: 6. Construir imagem Docker
+        run: docker build -t ${{ env.IMAGE_NAME }}:latest .
+
+      - name: Verificar arranque do servidor no contentor
+        run: |
+          docker run -d --name battleship-test -p 8080:8080 ${{ env.IMAGE_NAME }}:latest
+          for i in $(seq 1 30); do
+            if docker logs battleship-test 2>&1 | grep -q "Started BattleshipServer"; then
+              echo "Servidor arrancou com sucesso."
+              docker rm -f battleship-test
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Erro: servidor não arrancou em 60 segundos."
+          docker logs battleship-test
+          exit 1
+
+      - name: Login no Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 7. Publicar imagem no Docker Hub
+        run: |
+          REPO=${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
+          docker tag ${{ env.IMAGE_NAME }}:latest $REPO:latest
+          docker tag ${{ env.IMAGE_NAME }}:latest $REPO:${{ github.sha }}
+          docker push $REPO:latest
+          docker push $REPO:${{ github.sha }}
+
+  # Etapa 8: Atualizar documentação no GitHub Pages
+  update-docs:
+    name: Atualizar GitHub Pages
+    needs: docker-publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Configurar JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v6
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Gerar Maven site e Javadoc
+        run: |
+          if [ -f docs/index.html ]; then cp docs/index.html /tmp/index-readme.html; fi
+
+          mvn -B site
+          mvn -B javadoc:javadoc -Ddoclint=none -Dmaven.javadoc.failOnError=false
+
+          if [ -f /tmp/index-readme.html ]; then cp /tmp/index-readme.html docs/index.html; fi
+
+          rm -rf docs/apidocs
+          if [ -d target/reports/apidocs ]; then
+            cp -r target/reports/apidocs docs/apidocs
+          elif [ -d target/site/apidocs ]; then
+            cp -r target/site/apidocs docs/apidocs
+          else
+            echo "Erro: pasta apidocs não encontrada."; exit 1
+          fi
+
+      - name: 8. Commit e push da documentação atualizada
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          if git diff --cached --quiet; then
+            echo "Documentação sem alterações."
+          else
+            git commit -m "docs: atualizar site e Javadoc via pipeline CI/CD (129896)"
+            git pull --rebase origin ${{ github.ref_name }}
+            git push origin HEAD:${{ github.ref_name }}
+          fi
