@@ -8,6 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  checks: write
+
 jobs:
   checkstyle_131590:
     runs-on: ubuntu-latest
