@@ -100,6 +100,8 @@ jobs:
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
 
+      # No plano gratuito do SonarQube Cloud só o ramo main tem Quality Gate.
+      # Noutros ramos a análise é enviada na mesma, mas sem esperar pelo resultado.
       - name: 5. Analisar o código e validar o Quality Gate
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -113,7 +115,7 @@ jobs:
           -Dsonar.organization=${{ env.SONAR_ORGANIZATION }}
           -Dsonar.projectKey=${{ env.SONAR_PROJECT_KEY }}
           -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
-          -Dsonar.qualitygate.wait=true
+          -Dsonar.qualitygate.wait=${{ github.ref_name == 'main' }}
           -Dsonar.qualitygate.timeout=300
 
   # ---------------------------------------------------------------- 6 e 7
