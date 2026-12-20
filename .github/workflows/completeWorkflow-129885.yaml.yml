@@ -109,8 +109,9 @@ jobs:
           key: ${{ runner.os }}-sonar-129885
           restore-keys: ${{ runner.os }}-sonar-129885
 
-      # Executar análise SonarQube e validar o Quality Gate.
-      # A análise é testada também no ramo de desenvolvimento.
+      # Executar análise SonarQube em todos os ramos.
+      # A validação do Quality Gate é obrigatória apenas no main,
+      # devido às restrições do plano SonarCloud para outros ramos.
       - name: 5. Analisar código e validar Quality Gate
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -124,7 +125,7 @@ jobs:
             -Dsonar.organization=${{ env.SONAR_ORGANIZATION }} \
             -Dsonar.projectKey=${{ env.SONAR_PROJECT_KEY }} \
             -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
-            -Dsonar.qualitygate.wait=true \
+            -Dsonar.qualitygate.wait=${{ github.ref == 'refs/heads/main' }} \
             -Dsonar.qualitygate.timeout=300
 
   # =========================================================
