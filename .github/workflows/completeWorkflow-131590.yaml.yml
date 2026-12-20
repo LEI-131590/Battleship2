@@ -84,7 +84,15 @@ jobs:
           mvn -B site
           mvn -B javadoc:javadoc
           mkdir -p docs/apidocs
-          cp -r target/site/apidocs/. docs/apidocs/
+          if [ -d target/site/apidocs ]; then
+            cp -r target/site/apidocs/. docs/apidocs/
+          elif [ -d target/reports/apidocs ]; then
+            cp -r target/reports/apidocs/. docs/apidocs/
+          else
+            echo "Javadoc não foi encontrado."
+            find target -type d -iname '*apidocs*'
+            exit 1
+          fi
 
       # 11. Configurar GitHub Pages
       - name: Configure GitHub Pages
