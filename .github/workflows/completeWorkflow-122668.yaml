@@ -1,0 +1,213 @@
+# Ficha 6 - Parte F: pipeline completa de CI/CD
+# 122668 Beatriz
+#
+# Em cada push para o main executa, por esta ordem:
+#   1. checkout do código
+#   2. verificação das dependências
+#   3. compilação (mvn clean compile)
+#   4. testes unitários (mvn test)
+#   5. análise no SonarQube Cloud (com cobertura de testes JaCoCo) e validação do Quality Gate
+#   6. construção da imagem Docker
+#   7. publicação da imagem no Docker Hub
+#   8. atualização da documentação no GitHub Pages (pasta docs)
+#
+# Secrets necessários: SONAR_TOKEN, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
+
+name: Pipeline completa CI/CD 122668
+
+on:
+  push:
+    # O ramo LEI-122668-pipeline está aqui só para testar antes do Pull Request.
+    branches: [ "main", "LEI-122668-pipeline" ]
+  workflow_dispatch:
+
+# Por defeito o token do GitHub só pode ler o repositório.
+# Só o último job (documentação) recebe permissão de escrita.
+permissions:
+  contents: read
+
+# Evita que duas execuções desta pipeline corram ao mesmo tempo
+# (por exemplo, a fazer push da pasta docs em simultâneo).
+concurrency:
+  group: complete-workflow-122668-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  JAVA_VERSION: '21'
+  IMAGE_NAME: battleship-game
+  SONAR_PROJECT_KEY: LEI-131590_Battleship2
+  SONAR_ORGANIZATION: lei-131590
+
+jobs:
+
+  # ---------------------------------------------------------------- 1 a 4
+  build-and-test:
+    name: Compilar e testar
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. Fazer checkout do código
+        uses: actions/checkout@v7
+
+      - name: Instalar o JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v6
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: maven
+
+      - name: 2. Verificar dependências
+        run: |
+          mvn -B dependency:resolve dependency:resolve-plugins
+          mvn -B dependency:tree
+          mvn -B dependency:analyze -DfailOnWarning=false
+
+      - name: 3. Compilar o projeto (mvn clean compile)
+        run: mvn -B clean compile
+
+      - name: 4. Executar os testes unitários (mvn test)
+        run: mvn -B test
+
+      - name: Guardar os relatórios dos testes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: relatorios-testes-122668
+          path: target/surefire-reports/
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------- 5
+  quality-gate:
+    name: SonarQube Cloud (Quality Gate)
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fazer checkout do código (histórico completo para o Sonar)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Instalar o JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v6
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Cache do SonarQube Cloud
+        uses: actions/cache@v6
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+
+      # No plano gratuito do SonarQube Cloud só o ramo main tem Quality Gate.
+      # Noutros ramos a análise é enviada na mesma, mas sem esperar pelo resultado.
+      # Os testes voltam a correr aqui com o JaCoCo, para o Sonar receber a cobertura.
+      - name: 5. Analisar o código e validar o Quality Gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: >
+          mvn -B
+          org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent
+          verify
+          org.jacoco:jacoco-maven-plugin:0.8.12:report
+          org.sonarsource.scanner.maven:sonar-maven-plugin:3.11.0.3922:sonar
+          -Dsonar.host.url=https://sonarcloud.io
+          -Dsonar.organization=${{ env.SONAR_ORGANIZATION }}
+          -Dsonar.projectKey=${{ env.SONAR_PROJECT_KEY }}
+          -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+          -Dsonar.qualitygate.wait=${{ github.ref_name == 'main' }}
+          -Dsonar.qualitygate.timeout=300
+
+  # ---------------------------------------------------------------- 6 e 7
+  docker:
+    name: Imagem Docker
+    needs: quality-gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fazer checkout do código
+        uses: actions/checkout@v7
+
+      - name: 6. Construir a imagem Docker
+        run: docker build -t ${{ env.IMAGE_NAME }}:latest .
+
+      - name: Confirmar que o servidor arranca dentro do contentor
+        run: |
+          docker run -d --name battleship -p 8080:8080 ${{ env.IMAGE_NAME }}:latest
+          for i in $(seq 1 30); do
+            if docker logs battleship 2>&1 | grep -q "Started BattleshipServer"; then
+              echo "Servidor arrancou."
+              docker rm -f battleship
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "O servidor não arrancou em 60 segundos:"
+          docker logs battleship
+          exit 1
+
+      - name: Entrar no Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 7. Publicar a imagem no Docker Hub
+        run: |
+          REPO=${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
+          docker tag ${{ env.IMAGE_NAME }}:latest $REPO:latest
+          docker tag ${{ env.IMAGE_NAME }}:latest $REPO:${{ github.sha }}
+          docker push $REPO:latest
+          docker push $REPO:${{ github.sha }}
+
+  # ---------------------------------------------------------------- 8
+  pages:
+    name: Documentação no GitHub Pages
+    needs: docker
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # para fazer commit da pasta docs atualizada
+    steps:
+      - name: Fazer checkout do código
+        uses: actions/checkout@v7
+
+      - name: Instalar o JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v6
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Gerar o site do projeto (mvn site) e o Javadoc
+        run: |
+          # O mvn site escreve na pasta docs e substituiria a página inicial
+          # feita a partir do README, por isso guardamo-la antes.
+          if [ -f docs/index.html ]; then cp docs/index.html /tmp/index-readme.html; fi
+
+          mvn -B site
+          mvn -B javadoc:javadoc -Ddoclint=none -Dmaven.javadoc.failOnError=false
+
+          if [ -f /tmp/index-readme.html ]; then cp /tmp/index-readme.html docs/index.html; fi
+
+          # O Javadoc fica em target/reports/apidocs (ou target/site/apidocs em versões antigas)
+          rm -rf docs/apidocs
+          if [ -d target/reports/apidocs ]; then
+            cp -r target/reports/apidocs docs/apidocs
+          elif [ -d target/site/apidocs ]; then
+            cp -r target/site/apidocs docs/apidocs
+          else
+            echo "Javadoc não encontrado"; exit 1
+          fi
+
+      - name: 8. Atualizar a documentação no GitHub Pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          if git diff --cached --quiet; then
+            echo "A documentação já estava atualizada."
+          else
+            git commit -m "docs: atualização automática do site e do Javadoc (pipeline 122668)"
+            git pull --rebase origin ${{ github.ref_name }}
+            git push origin HEAD:${{ github.ref_name }}
+          fi
