@@ -9,6 +9,8 @@ on:
   push:
     branches: [ "main", "LEI-122668-docker" ]
   workflow_dispatch:
+    permissions:
+      contents: read
 
 jobs:
   docker:
