@@ -80,7 +80,11 @@ jobs:
 
       # 10. Gerar documentação Maven e Javadoc
       - name: Generate project documentation
-        run: mvn -B site javadoc:javadoc
+        run: |
+          mvn -B site
+          mvn -B javadoc:javadoc
+          mkdir -p docs/apidocs
+          cp -r target/site/apidocs/. docs/apidocs/
 
       # 11. Configurar GitHub Pages
       - name: Configure GitHub Pages
@@ -92,7 +96,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v4
         with:
-          path: target/site
+          path: docs
 
   # 13. Publicar documentação no GitHub Pages
   deploy-documentation:
