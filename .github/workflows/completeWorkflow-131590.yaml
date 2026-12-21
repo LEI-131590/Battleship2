@@ -54,7 +54,7 @@ jobs:
           org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent
           verify
           org.jacoco:jacoco-maven-plugin:0.8.12:report
-          org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          org.sonarsource.scanner.maven:sonar-maven-plugin:3.11.0.3922:sonar
           -Dsonar.projectKey=LEI-131590_Battleship2
           -Dsonar.organization=lei-131590
           -Dsonar.host.url=https://sonarcloud.io
