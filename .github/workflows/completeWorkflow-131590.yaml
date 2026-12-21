@@ -23,6 +23,8 @@ jobs:
       # 1. Obter o código do repositório
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       # 2. Configurar Java e Maven
       - name: Set up Java 21
@@ -48,10 +50,15 @@ jobs:
       - name: SonarCloud Quality Gate
         if: github.ref == 'refs/heads/main'
         run: >
-          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          mvn -B
+          org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent
+          verify
+          org.jacoco:jacoco-maven-plugin:0.8.12:report
+          org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
           -Dsonar.projectKey=LEI-131590_Battleship2
           -Dsonar.organization=lei-131590
           -Dsonar.host.url=https://sonarcloud.io
+          -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
           -Dsonar.qualitygate.wait=true
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
